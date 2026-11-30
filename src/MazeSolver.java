@@ -1,231 +1,108 @@
-import java.util.*;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+
 public class MazeSolver {
-    
-    private static class RoomPosition {
-        Position<Integer> mazePos;
-        int row, col;
-        
-        public RoomPosition(Position<Integer> pos, int r, int c) {
-            mazePos = pos;
-            row = r;
-            col = c;
-        }
-        
-
-        public boolean equals(Object obj) {
-            if (this == obj) return true;
-            if (obj == null || getClass() != obj.getClass()) return false;
-            RoomPosition that = (RoomPosition) obj;
-            return row == that.row && col == that.col;
-        }
-        
-
-        public int hashCode() {
-            return Objects.hash(row, col);
-        }
-        
-
+    public record Coordinate(int row, int col) {
+        @Override
         public String toString() {
             return "(" + row + "," + col + ")";
         }
     }
-    
-    private MazePrims maze;
-    private mySimpleBinaryTree<RoomPosition> mazeTree;
-    private List<RoomPosition> allRooms;
-    private Map<RoomPosition, Position<RoomPosition>> roomToTreeNode;
-    
+
+    private record Visit(Position<Integer> cell, Coordinate at, Visit from) {}
+
+    private final List<Coordinate> solution;
+
     public MazeSolver(MazePrims maze) {
-        this.maze = maze;
-        this.mazeTree = new mySimpleBinaryTree<>();
-        this.allRooms = new ArrayList<>();
-        this.roomToTreeNode = new HashMap<>();
-        
-        findAllRooms();
-        
-        buildMazeTree();
-        
-        solveMaze();
+        mySimpleBinaryTree<Visit> tree = buildTree(maze);
+        System.out.println("Built tree with " + tree.size() + " nodes");
+        System.out.println("\nSolving maze using DFS tree traversal (in-order)");
+        solution = findPath(tree, maze.getExit());
+        printSolution();
     }
-    
-    // find passable positions
-    private void findAllRooms() {
-        for (int i = 0; i < maze.getHeight(); i++) {
-            for (int j = 0; j < maze.getWidth(); j++) {
-                Position<Integer> pos = maze.getPositionAt(i, j);
-                if (maze.isPassable(pos)) {
-                    allRooms.add(new RoomPosition(pos, i, j));
-                }
+
+    public List<Coordinate> getSolution() {
+        return solution;
+    }
+
+    private static mySimpleBinaryTree<Visit> buildTree(MazePrims maze) {
+        LinkedMeshgrid<Integer> grid = maze.getMaze();
+        mySimpleBinaryTree<Visit> tree = new mySimpleBinaryTree<>();
+        Set<Position<Integer>> seen = new HashSet<>();
+        Deque<Position<Visit>> queue = new ArrayDeque<>();
+        Visit entrance = new Visit(maze.getEntrance(), new Coordinate(0, 0), null);
+        queue.add(tree.addRoot(entrance));
+        seen.add(entrance.cell());
+
+        int passable = 0;
+        Iterator<Position<Integer>> positions = grid.positionIterator();
+        while (positions.hasNext()) {
+            if (maze.isPassable(positions.next())) {
+                passable++;
             }
         }
-        System.out.println("Found " + allRooms.size() + " passable positions");
-    }
-    
+        System.out.println("Found " + passable + " passable positions");
 
-    private void buildMazeTree() {
-        if (allRooms.isEmpty()) return;
-        
-        // Find entrance room
-        RoomPosition entrance = null;
-        for (RoomPosition room : allRooms) {
-            if (room.row == 0 && room.col == 0) {
-                entrance = room;
-                break;
-            }
-        }
-        
-        if (entrance == null) {
-            System.out.println("No entrance found!");
-            return;
-        }
-        
-
-        Position<RoomPosition> root = mazeTree.addRoot(entrance);
-        roomToTreeNode.put(entrance, root);
-        
-
-        Queue<RoomPosition> queue = new LinkedList<>();
-        Set<RoomPosition> visited = new HashSet<>();
-        Map<RoomPosition, RoomPosition> parentMap = new HashMap<>();
-        
-        queue.offer(entrance);
-        visited.add(entrance);
-        
         while (!queue.isEmpty()) {
-            RoomPosition current = queue.poll();
-            Position<RoomPosition> currentTreeNode = roomToTreeNode.get(current);
-            
-            if (currentTreeNode == null) {
-                continue;
-            }
-            
-            List<RoomPosition> neighbors = getAdjacentRooms(current);
-            
+            Position<Visit> node = queue.remove();
+            Visit current = node.getElement();
+            Position<Integer> cell = current.cell();
+            int row = current.at().row();
+            int col = current.at().col();
+            Visit[] neighbors = {
+                new Visit(grid.abovePos(cell), new Coordinate(row - 1, col), current),
+                new Visit(grid.belowPos(cell), new Coordinate(row + 1, col), current),
+                new Visit(grid.leftPos(cell), new Coordinate(row, col - 1), current),
+                new Visit(grid.rightPos(cell), new Coordinate(row, col + 1), current)
+            };
 
-            int childCount = 0;
-            for (RoomPosition neighbor : neighbors) {
-                if (!visited.contains(neighbor) && childCount < 2) {
-                    visited.add(neighbor);
-                    queue.offer(neighbor);
-                    parentMap.put(neighbor, current);
-                    
-                    // Add as left or right child
-                    Position<RoomPosition> childNode;
-                    if (childCount == 0) {
-                        childNode = mazeTree.addLeft(currentTreeNode, neighbor);
-                    } else {
-                        childNode = mazeTree.addRight(currentTreeNode, neighbor);
-                    }
-                    
-                    roomToTreeNode.put(neighbor, childNode);
-                    childCount++;
-                } else if (!visited.contains(neighbor)) {
-                    visited.add(neighbor);
-                    queue.offer(neighbor);
-                    parentMap.put(neighbor, current);
+            // The left link reaches the first child. Its right links reach all siblings.
+            Position<Visit> lastChild = null;
+            for (Visit neighbor : neighbors) {
+                if (maze.isPassable(neighbor.cell()) && seen.add(neighbor.cell())) {
+                    lastChild = lastChild == null
+                        ? tree.addLeft(node, neighbor)
+                        : tree.addRight(lastChild, neighbor);
+                    queue.add(lastChild);
                 }
             }
         }
-        
-        System.out.println("Built tree with " + mazeTree.size() + " nodes");
-        System.out.println("Note: Some maze connections may be lost due to binary tree limitations");
+        return tree;
     }
-    
 
-    private List<RoomPosition> getAdjacentRooms(RoomPosition current) {
-        List<RoomPosition> adjacent = new ArrayList<>();
-        
-        int[][] directions = {{-1,0}, {1,0}, {0,-1}, {0,1}};
-        
-        for (int[] dir : directions) {
-            int newRow = current.row + dir[0];
-            int newCol = current.col + dir[1];
-            
-            Position<Integer> pos = maze.getPositionAt(newRow, newCol);
-            if (pos != null && maze.isPassable(pos)) {
-                adjacent.add(new RoomPosition(pos, newRow, newCol));
-            }
-        }
-        
-        return adjacent;
-    }
-    
-    private void solveMaze() {
-        System.out.println("\nSolving maze using DFS tree traversal");
-        
-        RoomPosition exit = null;
-        for (RoomPosition room : allRooms) {
-            Position<Integer> exitPos = maze.getExit();
-            if (exitPos != null) {
-                // Find coordinates of exit
-                for (int i = 0; i < maze.getHeight(); i++) {
-                    for (int j = 0; j < maze.getWidth(); j++) {
-                        if (maze.getPositionAt(i, j).equals(exitPos)) {
-                            if (room.row == i && room.col == j) {
-                                exit = room;
-                                break;
-                            }
-                        }
-                    }
-                    if (exit != null) break;
+    private static List<Coordinate> findPath(mySimpleBinaryTree<Visit> tree, Position<Integer> exit) {
+        Iterator<Visit> visits = tree.inOrderIterator();
+        while (visits.hasNext()) {
+            Visit current = visits.next();
+            if (current.cell() == exit) {
+                List<Coordinate> path = new ArrayList<>();
+                // A sibling link in the encoding is not a move in the maze.
+                for (Visit step = current; step != null; step = step.from()) {
+                    path.add(step.at());
                 }
+                Collections.reverse(path);
+                return List.copyOf(path);
             }
-            if (exit != null) break;
         }
-        
-        if (exit == null) {
-            System.out.println("Exit not found in passable rooms!");
+        return List.of();
+    }
+
+    private void printSolution() {
+        if (solution.isEmpty()) {
+            System.out.println("No solution found");
             return;
         }
-        
-        System.out.println("Exit found at: " + exit);
-        
-
-        List<RoomPosition> path = new ArrayList<>();
-        boolean found = findPathToExit(mazeTree.root(), exit, path);
-        
-        if (found) {
-            System.out.println("Solution found!");
-            printSolution(path);
-        } else {
-            System.out.println("No solution found");
+        System.out.println("Exit found at: " + solution.get(solution.size() - 1));
+        System.out.println("Solution found!\n\n--- SOLUTION PATH ---");
+        for (int i = 0; i < solution.size(); i++) {
+            System.out.println("Step " + (i + 1) + ": " + solution.get(i));
         }
+        System.out.println("Total steps: " + solution.size());
     }
-    
-
-    private boolean findPathToExit(Position<RoomPosition> node, RoomPosition target, List<RoomPosition> path) {
-        if (node == null) return false;
-        
-        RoomPosition current = mazeTree.returnNodeValue(node);
-        path.add(current);
-        
-
-        if (current.equals(target)) {
-            return true;
-        }
-        
-
-        if (findPathToExit(mazeTree.left(node), target, path)) {
-            return true;
-        }
-        
-
-        if (findPathToExit(mazeTree.right(node), target, path)) {
-            return true;
-        }
-        
-
-        path.remove(path.size() - 1);
-        return false;
-    }
-    
-
-    private void printSolution(List<RoomPosition> path) {
-        System.out.println("\n--- SOLUTION PATH ---");
-        for (int i = 0; i < path.size(); i++) {
-            System.out.println("Step " + (i + 1) + ": " + path.get(i));
-        }
-        System.out.println("Total steps: " + path.size());
-    }
-    
 }

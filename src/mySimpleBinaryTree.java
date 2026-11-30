@@ -1,5 +1,8 @@
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Iterator;
+import java.util.NoSuchElementException;
 import java.util.ArrayList; 
 import java.util.List;
 
@@ -251,6 +254,33 @@ private class TreeElementIterator implements Iterator<E>{
 }
 
 
+
+/** Iterates over elements in binary-tree order: left subtree, node, right subtree. */
+public Iterator<E> inOrderIterator() {
+    return new Iterator<>() {
+        private final Deque<Position<E>> pending = new ArrayDeque<>();
+        private Position<E> nextSubtree = root();
+
+        @Override
+        public boolean hasNext() {
+            return nextSubtree != null || !pending.isEmpty();
+        }
+
+        @Override
+        public E next() {
+            while (nextSubtree != null) {
+                pending.push(nextSubtree);
+                nextSubtree = left(nextSubtree);
+            }
+            if (pending.isEmpty()) {
+                throw new NoSuchElementException();
+            }
+            Position<E> next = pending.pop();
+            nextSubtree = right(next);
+            return next.getElement();
+        }
+    };
+}
 
 // Returns the iterator on Elements
 public Iterator<E> iterator(){ 
